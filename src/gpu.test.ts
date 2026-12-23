@@ -165,3 +165,36 @@ test('render smoke: demo, unavailable and missing source, on strip and small pan
     }
   }
 });
+
+/** Paints `w` in a bare box and says which rows and columns of it carry ink. */
+function inkOf(w: typeof cards | typeof vram, W: number, H: number): { bottom: number; right: number } {
+  const theme = THEMES[0]!;
+  const now = 1_762_700_000_000;
+  const canvas = createCanvas(W, H);
+  const g = canvas.getContext('2d');
+  w.render(g, {
+    ...createBaseContext({ now, locale: 'en' }),
+    options: { ...T, gpus: [], maxProcesses: 4 }, data: undefined, sources: { [DEVICES_SOURCE]: demoSnapshot(now) }, working: true,
+    box: { x: 0, y: 0, w: W, h: H }, theme, fonts: theme.fonts, kit, canvas: { createCanvas, loadImage }, preview: false,
+  } as unknown as RenderContext<never, never>);
+  const px = g.getImageData(0, 0, W, H).data;
+  let bottom = 0;
+  let right = 0;
+  for (let i = 3; i < px.length; i += 4) {
+    if (!px[i]) continue;
+    bottom = Math.max(bottom, Math.floor(i / 4 / W));
+    right = Math.max(right, (i >> 2) % W);
+  }
+  return { bottom, right };
+}
+
+test('cards and bars use the height of any shape; at the minimum each GPU keeps its figures', () => {
+  for (const [W, H] of [[612, 400], [1880, 390], [950, 490], [440, 410]] as const) {
+    for (const w of [cards, vram]) assert.ok(inkOf(w, W, H).bottom > H * 0.8, `${w.id} ${W}x${H}`);
+  }
+  // Two GPUs in the box the smallest tile leaves: a line each, figures at the right edge.
+  for (const w of [cards, vram]) {
+    const { bottom, right } = inkOf(w, 180, 42);
+    assert.ok(right >= 175 && bottom > 28 && bottom < 41, `${w.id}: ${right} ${bottom}`);
+  }
+});

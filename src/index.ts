@@ -209,7 +209,7 @@ export const vram = defineWidget({
   icon: 'cpu',
   category: 'system',
   tags: ['gpu', 'vram', 'models', 'ai'],
-  size: { min: { w: 200, h: 60 }, preferred: { w: 960, h: 230 } },
+  size: { min: { w: 200, h: 80 }, preferred: { w: 960, h: 230 } },
   options: t.object({ ...options, maxProcesses: t.integer({ default: 4, min: 1, max: 12, label: { en: 'Processes per bar', es: 'Procesos por barra', de: 'Prozesse pro Balken', 'zh-Hant': '每條長條的處理程序數', 'zh-Hans': '每条的进程数' }, help: { en: 'The rest is grouped as "other".', es: 'El resto se agrupa como «otros».', de: 'Der Rest wird als „andere“ zusammengefasst.', 'zh-Hant': '其餘歸為「其他」。', 'zh-Hans': '其余归为“其他”。' } }) }),
   sources: [DEVICES_SOURCE],
   render(g, ctx) {
@@ -249,7 +249,7 @@ export const historyWidget = defineWidget({
 export default definePlugin({
   id: 'gpu',
   name: { en: 'GPU', es: 'GPU', de: 'GPU', 'zh-Hant': 'GPU', 'zh-Hans': 'GPU' },
-  version: '0.2.4',
+  version: '0.2.5',
   languages: ['en', 'es', 'de', 'zh-Hant', 'zh-Hans'],
   sdk: '^0.2.0',
   permissions: { exec: ['nvidia-smi', 'rocm-smi', 'amd-smi', 'ssh'], files: ['/sys/class/drm'], network: ['user'] },
