@@ -56,19 +56,18 @@ function drawEmpty(g: Graphics, ctx: Ctx, s: GpuSnapshot | undefined): s is unde
   return true;
 }
 
-/** Faint host label above the GPUs; returns the height it took. */
+/** Faint host label above the GPUs; returns the height it took (none where the GPUs need it all). */
 function drawLabel(g: Graphics, ctx: Ctx, s: GpuSnapshot, scale: number): number {
-  if (!s.label) return 0;
+  if (!s.label || ctx.box.h < 90) return 0;
   const size = Math.max(10, Math.round(12 * scale));
   ctx.kit.drawClipped(g, s.label, ctx.box.x, ctx.box.y + size, ctx.box.w, { size, family: ctx.theme.fonts.sansBold, tracking: 2 * scale, smallCaps: true, color: ctx.theme.colors.inkFaint });
   return size + 6 * scale;
 }
 
 /** Splits the box into one slot per GPU: columns when wide, rows when tall. */
-function slots(x: number, y: number, w: number, h: number, n: number, minColW: number): { x: number; y: number; w: number; h: number }[] {
-  const c = w >= h * 1.2 ? clamp(Math.floor(w / minColW), 1, n) : 1;
+function slots(x: number, y: number, w: number, h: number, n: number, minColW: number, c = w >= h * 1.2 ? clamp(Math.floor(w / minColW), 1, n) : 1): { x: number; y: number; w: number; h: number }[] {
   const rows = Math.ceil(n / c);
-  const gap = 14;
+  const gap = h < 90 ? 4 : 14;
   const sw = (w - gap * (c - 1)) / c;
   const sh = (h - gap * (rows - 1)) / rows;
   return Array.from({ length: n }, (_, i) => ({ x: x + (i % c) * (sw + gap), y: y + Math.floor(i / c) * (sh + gap), w: sw, h: sh }));
@@ -84,7 +83,22 @@ function bar(g: Graphics, c: ThemeColors, x: number, y: number, w: number, h: nu
   g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
 }
 
+/** A GPU with no room for its figures or bar: its name and them in one line. `figures` go from the right. */
+function drawOneLine(g: Graphics, ctx: Ctx, d: GpuDevice, r: { x: number; y: number; w: number; h: number }, figures: [text: string, color: string][], color: string): void {
+  const { kit, theme } = ctx;
+  const size = Math.round(clamp(Math.min(r.h * 0.6, r.w / 12), 10, 24));
+  const y = r.y + r.h / 2 + size * 0.36;
+  let right = r.x + r.w;
+  for (const [text, ink] of figures) right -= kit.drawTracked(g, text, right, y, { size, family: theme.fonts.monoBold, color: ink, align: 'right' }) + size * 0.5;
+  const w = Math.max(0, right - r.x);
+  const name = { size, family: theme.fonts.sansBold, color };
+  kit.drawClipped(g, kit.measureTracked(g, gpuTitle(d), name) <= w ? gpuTitle(d) : `GPU ${d.index}`, r.x, y, w, name);
+}
+
 /* ---------- gpu/cards ---------- */
+
+/** Height of a whole card at scale 1: title, figures, two bars and the footer. */
+const CARD_H = 196;
 
 export function drawCards(g: Graphics, ctx: Ctx, s: GpuSnapshot | undefined, th: Thresholds): void {
   if (drawEmpty(g, ctx, s)) return;
@@ -97,18 +111,25 @@ function drawCard(g: Graphics, ctx: Ctx, d: GpuDevice, r: { x: number; y: number
   const { kit, theme } = ctx;
   const c = theme.colors;
   const f = theme.fonts;
-  const s = clamp(Math.min(r.w / 280, r.h / 330), 0.5, 1.6);
+  const s = clamp(Math.min(r.w / 280, r.h / CARD_H), 0.5, 3);
+  // Height left over: taller bars, figures and gaps, up to double.
+  const v = clamp(r.h / (CARD_H * s), 1, 2);
   const tempL = gpuTempLevel(d, th);
+  const temp = mainTemp(d);
+  if (r.h < 82 * s) {
+    const figures: [string, string][] = [];
+    if (d.util !== undefined) figures.push([`${Math.round(d.util)}%`, c.inkDim]);
+    if (temp !== undefined) figures.push([`${Math.round(temp)}°`, levelColor(tempL, c)]);
+    return drawOneLine(g, ctx, d, r, figures, levelColor(tempL, c));
+  }
   const label = { size: Math.max(9, Math.round(12 * s)), family: f.sansBold, tracking: 2.2 * s, smallCaps: true, color: c.inkFaint };
   let y = r.y + Math.round(16 * s);
   kit.drawClipped(g, gpuTitle(d), r.x, y, r.w, { size: Math.max(10, Math.round(16 * s)), family: f.sansBold, tracking: 1.5 * s, color: tempL === 'normal' ? c.inkDim : levelColor(tempL, c) });
 
   // Big figures: temperature and load.
-  const big = Math.round(46 * s);
-  y += big * 0.85 + 10 * s;
-  if (y + 14 * s > r.y + r.h) return;
-  const temp = mainTemp(d);
   const half = r.w / 2;
+  const big = Math.round(Math.min(46 * s * v, Math.max(46 * s, half / 2.6)));
+  y += big * 0.85 + 10 * s * v;
   kit.drawClipped(g, temp === undefined ? '–' : `${Math.round(temp)}°`, r.x, y, half - 4, { size: big, family: f.monoBold, color: levelColor(tempL, c), tracking: -0.5 * s });
   kit.drawClipped(g, d.util === undefined ? '–' : `${Math.round(d.util)}%`, r.x + half, y, half, { size: big, family: f.monoBold, color: c.inkDim, tracking: -0.5 * s });
   const extra = [d.hotspot !== undefined ? `hot ${Math.round(d.hotspot)}°` : '', d.memTemp !== undefined ? `mem ${Math.round(d.memTemp)}°` : ''].filter(Boolean).join(' ');
@@ -117,15 +138,16 @@ function drawCard(g: Graphics, ctx: Ctx, d: GpuDevice, r: { x: number; y: number
   y += 16 * s;
 
   // Bars: VRAM, then power.
-  const barH = Math.max(6, Math.round(12 * s));
-  const slot = 30 * s + barH;
+  const barH = Math.max(6, Math.round(12 * s * v * v));
+  const lead = 24 * s * v;
+  const slot = lead + 6 * s + barH;
   const rows: [string, string, number, string][] = [];
   const vr = vramRatio(d);
   if (vr !== undefined) rows.push([ctx.t(TEXT.vram), `${gib(d.memUsed!)}/${gib(d.memTotal!)}`, vr, levelColor(vramLevel(d, th), c, c.inkFaint)]);
   if (d.power !== undefined) rows.push([ctx.t(TEXT.power), d.powerLimit ? `${watts(d.power)}/${watts(d.powerLimit)}` : watts(d.power), d.powerLimit ? d.power / d.powerLimit : 0, c.inkFaint]);
   for (const [name, value, ratio, color] of rows) {
     if (y + slot > r.y + r.h) return;
-    y += 24 * s;
+    y += lead;
     const vw = kit.drawTracked(g, value, r.x + r.w, y, { size: Math.max(10, Math.round(15 * s)), family: f.mono, color: color === c.inkFaint ? c.inkDim : color, align: 'right' });
     kit.drawClipped(g, name, r.x, y, Math.max(0, r.w - vw - 6), label);
     bar(g, c, r.x, y + 6 * s, r.w, barH, ratio, color);
@@ -137,11 +159,19 @@ function drawCard(g: Graphics, ctx: Ctx, d: GpuDevice, r: { x: number; y: number
   const fs = Math.max(9, Math.round(13 * s));
   if (foot.length && y + fs * 1.8 <= r.y + r.h) {
     const throttled = (d.throttle?.length ?? 0) > 0 && d.throttle!.some((x) => /thermal|slowdown|brake/.test(x));
-    kit.drawClipped(g, foot.join(' · '), r.x, y + fs * 1.6, r.w, { size: fs, family: f.mono, color: throttled ? c.warn : c.inkFaint });
+    kit.drawClipped(g, foot.join(' · '), r.x, Math.min(y + fs * 1.6 * v, r.y + r.h - fs * 0.25), r.w, { size: fs, family: f.mono, color: throttled ? c.warn : c.inkFaint });
   }
 }
 
 /* ---------- gpu/vram ---------- */
+
+/** Columns that let the bars and their text be biggest: a monitor stacks two GPUs, a strip sets them side by side. */
+function vramColumns(w: number, h: number, n: number): number {
+  const scale = (cols: number) => Math.min(w / cols / 420, h / Math.ceil(n / cols) / 110);
+  let best = 1;
+  for (let cols = 2; cols <= n && w / cols >= 200; cols++) if (scale(cols) > scale(best)) best = cols;
+  return best;
+}
 
 export function drawVram(g: Graphics, ctx: Ctx, s: GpuSnapshot | undefined, th: Thresholds, maxProcs: number): void {
   if (drawEmpty(g, ctx, s)) return;
@@ -150,18 +180,22 @@ export function drawVram(g: Graphics, ctx: Ctx, s: GpuSnapshot | undefined, th: 
   const f = theme.fonts;
   const gpus = s!.gpus.filter((d) => d.memTotal);
   const top = drawLabel(g, ctx, s!, clamp(box.h / 300, 0.6, 1.4));
-  for (const [i, r] of slots(box.x, box.y + top, box.w, box.h - top, gpus.length, 420).entries()) {
+  for (const [i, r] of slots(box.x, box.y + top, box.w, box.h - top, gpus.length, 420, vramColumns(box.w, box.h - top, gpus.length)).entries()) {
     const d = gpus[i]!;
-    const sc = clamp(Math.min(r.h / 130, r.w / 420), 0.5, 1.5);
+    const sc = clamp(Math.min(r.h / 110, r.w / 420), 0.5, 3);
     const level = vramLevel(d, th);
     const used = d.memUsed ?? 0;
     const total = d.memTotal!;
+    if (r.h < 42 * sc) {
+      drawOneLine(g, ctx, d, r, [[`${gib(used)}/${gib(total)}`, levelColor(level, c)]], c.inkDim);
+      continue;
+    }
     const titleY = r.y + Math.round(16 * sc);
     const vw = kit.drawTracked(g, `${gib(used)} / ${gib(total)}`, r.x + r.w, titleY, { size: Math.max(10, Math.round(17 * sc)), family: f.monoBold, color: levelColor(level, c), align: 'right' });
     kit.drawClipped(g, gpuTitle(d), r.x, titleY, Math.max(0, r.w - vw - 10), { size: Math.max(10, Math.round(15 * sc)), family: f.sansBold, tracking: 1.5 * sc, color: c.inkDim });
     const by = titleY + 8 * sc;
-    const bh = Math.max(10, Math.min(Math.round(36 * sc), r.y + r.h - by - (r.h > 90 ? 22 * sc : 0)));
-    if (by + bh > r.y + r.h + 1) continue;
+    const rest = r.y + r.h - by;
+    const bh = Math.round(Math.max(10, Math.min(clamp(rest * 0.55, 36 * sc, Math.max(86 * sc, r.w * 0.35)), rest - (rest > 40 * sc ? 22 * sc : 0))));
     g.fillStyle = c.bg;
     g.fillRect(r.x, by, r.w, bh);
     // Process segments, biggest first; the rest of what's used is "other".
@@ -188,14 +222,16 @@ export function drawVram(g: Graphics, ctx: Ctx, s: GpuSnapshot | undefined, th: 
     g.strokeStyle = c.surfaceEdge;
     g.lineWidth = 1;
     g.strokeRect(r.x + 0.5, by + 0.5, r.w - 1, bh - 1);
-    // Legend line under the bar: the free space, and the processes when the bar can't hold their names.
-    const ly = by + bh + 16 * sc;
-    if (ly <= r.y + r.h) {
-      const legend = procs.length ? procs.slice(0, maxProcs).map((p) => `${p.name} ${gib(p.mib)}`).join(' · ') : (d.processes ? ctx.t(TEXT.noProcs) : '');
-      const freeTxt = `${gib(Math.max(0, total - used))} ${ctx.t(TEXT.free)}`;
-      const fw = kit.drawTracked(g, freeTxt, r.x + r.w, ly, { size: Math.max(9, Math.round(13 * sc)), family: f.mono, color: c.inkFaint, align: 'right' });
-      if (legend) kit.drawClipped(g, legend, r.x, ly, Math.max(0, r.w - fw - 12), { size: Math.max(9, Math.round(13 * sc)), family: f.mono, color: c.inkFaint });
-    }
+    // Under the bar: the free space, and the processes, which the bar can't always name: one per line when they fit.
+    const left = r.y + r.h - by - bh;
+    if (left < 16 * sc) continue;
+    const names = procs.slice(0, maxProcs).map((p) => `${p.name} ${gib(p.mib)}`);
+    const each = names.length > 1 && left >= names.length * 22 * sc;
+    const lines = each ? names : [names.length ? names.join(' · ') : d.processes ? ctx.t(TEXT.noProcs) : ''];
+    const ls = Math.max(9, Math.round(clamp(left / lines.length / 1.6, 13 * sc, 18 * sc)));
+    const small = { size: ls, family: f.mono, color: c.inkFaint };
+    const fw = kit.drawTracked(g, `${gib(Math.max(0, total - used))} ${ctx.t(TEXT.free)}`, r.x + r.w, by + bh + ls * 1.25, { ...small, align: 'right' });
+    lines.forEach((l, k) => kit.drawClipped(g, l, r.x, by + bh + ls * (1.25 + 1.45 * k), Math.max(0, r.w - (k ? 0 : fw + 12)), small));
   }
 }
 
@@ -210,7 +246,7 @@ export function drawHistory(g: Graphics, ctx: Ctx, s: GpuSnapshot | undefined, t
   const top = drawLabel(g, ctx, s!, clamp(box.h / 300, 0.6, 1.4));
   for (const [i, r] of slots(box.x, box.y + top, box.w, box.h - top, s!.gpus.length, 300).entries()) {
     const d = s!.gpus[i]!;
-    const sc = clamp(Math.min(r.h / 220, r.w / 360), 0.5, 1.5);
+    const sc = clamp(Math.min(r.h / 220, r.w / 360), 0.5, 2.2);
     const level = gpuTempLevel(d, th);
     const titleY = r.y + Math.round(15 * sc);
     const nowTxt = `${d.temp !== undefined ? `${Math.round(d.temp)}°` : '–'}  ${d.util !== undefined ? `${Math.round(d.util)}%` : '–'}`;
